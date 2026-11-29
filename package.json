@@ -1,0 +1,8 @@
+{
+  "name": "focus-stopwatch",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": { "test": "node --test" },
+  "description": "Minimalist static focus stopwatch with break intervals and optional Firebase sync"
+}

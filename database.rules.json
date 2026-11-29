@@ -1,0 +1,18 @@
+{
+  "rules": {
+    "users": {
+      "$uid": {
+        ".read": "auth != null && $uid === auth.uid",
+        ".write": "auth != null && $uid === auth.uid",
+        "activeTimer": {
+          ".validate": "newData.hasChildren(['status', 'version', 'updatedAt'])"
+        },
+        "sessions": {
+          "$sessionId": {
+            ".validate": "newData.hasChildren(['id', 'startTime', 'endTime', 'durationMs', 'breakDurationMs', 'createdAt']) && newData.child('id').val() === $sessionId"
+          }
+        }
+      }
+    }
+  }
+}
