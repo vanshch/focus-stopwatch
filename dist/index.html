@@ -114,10 +114,30 @@
           <span>Discard</span>
         </button>
 
+        <!-- Break State: Pause / Resume Break -->
+        <button id="btnPauseBreak" class="btn btn-secondary" style="display: none;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+          <span>Pause</span>
+        </button>
+
+        <button id="btnResumeBreak" class="btn btn-break" style="display: none;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+          <span>Resume</span>
+        </button>
+
         <!-- Break State: End Break Early -->
         <button id="btnEndBreak" class="btn btn-break" style="display: none;">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect></svg>
           <span>End Break Early</span>
+        </button>
+
+        <!-- All States: Set Time Manually -->
+        <button id="btnSetTime" class="btn btn-secondary" aria-haspopup="dialog">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <polyline points="12 7 12 12 15.5 14"></polyline>
+          </svg>
+          <span>Set Time</span>
         </button>
       </div>
 
@@ -199,6 +219,40 @@
         <button id="btnConfirmDiscard" class="btn btn-primary" style="background-color: var(--danger-accent); border-color: var(--danger-accent); color: white;">Discard</button>
       </div>
     </div>
+  </dialog>
+
+  <!-- Set Time Modal -->
+  <dialog id="setTimeModal" class="app-dialog" aria-labelledby="setTimeModalTitle">
+    <form id="setTimeForm" class="modal-content" novalidate>
+      <div class="modal-header">
+        <h2 id="setTimeModalTitle" class="modal-title">Set focus time</h2>
+        <button type="button" id="btnCloseSetTimeModal" class="btn-icon" aria-label="Close dialog">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="setTimeModalHint" class="set-time-hint">Timer continues from the time you enter.</p>
+        <div class="time-inputs-row">
+          <div class="time-field">
+            <label for="inputHours" class="time-field-label">Hours</label>
+            <input id="inputHours" name="hours" type="text" inputmode="numeric" autocomplete="off" class="time-field-input" placeholder="00" maxlength="3">
+          </div>
+          <span class="time-separator" aria-hidden="true">:</span>
+          <div class="time-field">
+            <label for="inputMinutes" class="time-field-label">Minutes</label>
+            <input id="inputMinutes" name="minutes" type="text" inputmode="numeric" autocomplete="off" class="time-field-input" placeholder="00" maxlength="4">
+          </div>
+          <span class="time-separator" aria-hidden="true">:</span>
+          <div class="time-field">
+            <label for="inputSeconds" class="time-field-label">Seconds</label>
+            <input id="inputSeconds" name="seconds" type="text" inputmode="numeric" autocomplete="off" class="time-field-input" placeholder="00" maxlength="5">
+          </div>
+        </div>
+        <p id="setTimeError" class="form-error" role="alert" style="display: none;"></p>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="btnCancelSetTime" class="btn btn-secondary">Cancel</button>
+        <button type="submit" id="btnApplySetTime" class="btn btn-focus">Set Time</button>
+      </div>
+    </form>
   </dialog>
 
   <!-- Scripts -->

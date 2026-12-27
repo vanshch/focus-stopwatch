@@ -258,6 +258,10 @@ body {
   border-color: rgba(56, 189, 248, 0.3);
 }
 
+.timer-hero[data-state="break_paused"] {
+  border-color: rgba(251, 191, 36, 0.3);
+}
+
 /* Status Pill */
 .timer-status-badge {
   display: inline-flex;
@@ -291,7 +295,8 @@ body {
   box-shadow: 0 0 8px var(--break-accent);
 }
 
-.timer-hero[data-state="paused"] .status-dot {
+.timer-hero[data-state="paused"] .status-dot,
+.timer-hero[data-state="break_paused"] .status-dot {
   background-color: var(--pause-accent);
 }
 
@@ -671,6 +676,71 @@ button:disabled {
   gap: 0.75rem;
 }
 
+/* Set Time Modal Inputs */
+.set-time-hint {
+  margin-bottom: 1.1rem;
+  color: var(--text-secondary);
+}
+
+.time-inputs-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr auto 1fr;
+  align-items: start;
+  gap: 0.5rem;
+}
+
+.time-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.time-field-label {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.time-field-input {
+  width: 100%;
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.75rem;
+  font-weight: 600;
+  text-align: center;
+  padding: 0.65rem 0.5rem;
+  transition: border-color var(--transition-fast);
+}
+
+.time-field-input::placeholder {
+  color: var(--text-muted);
+}
+
+.time-field-input:focus {
+  border-color: var(--pause-accent);
+}
+
+.time-separator {
+  font-family: var(--font-mono);
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-muted);
+  align-self: end;
+  padding-bottom: 0.78rem;
+  user-select: none;
+}
+
+.form-error {
+  margin-top: 0.85rem;
+  font-size: 0.84rem;
+  color: var(--danger-accent);
+}
+
 /* Responsive adjustments */
 @media (max-width: 480px) {
   .app-main {
@@ -681,5 +751,13 @@ button:disabled {
   }
   .controls-group .btn {
     flex: 1 1 100%;
+  }
+  .time-field-input {
+    font-size: 1.4rem;
+    padding: 0.55rem 0.35rem;
+  }
+  .time-separator {
+    font-size: 1.4rem;
+    padding-bottom: 0.62rem;
   }
 }

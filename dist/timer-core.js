@@ -10,11 +10,12 @@
  */
 export function createInitialState() {
   return {
-    status: 'idle', // 'idle' | 'running' | 'paused' | 'break'
+    status: 'idle', // 'idle' | 'running' | 'paused' | 'break' | 'break_paused'
     accumulatedMs: 0,
     startTime: null,
     breakEndTimestamp: null,
     breakDurationMs: 0,
+    breakRemainingMs: 0,
     activeSessionId: null,
     sessionStartTime: null,
     version: 1,
@@ -49,7 +50,11 @@ export function getElapsedFocusMs(state, now = Date.now()) {
  * Calculates remaining break time in milliseconds based on timestamp.
  */
 export function getRemainingBreakMs(state, now = Date.now()) {
-  if (!state || state.status !== 'break' || !state.breakEndTimestamp) {
+  if (!state) return 0;
+  if (state.status === 'break_paused') {
+    return Math.max(0, state.breakRemainingMs || 0);
+  }
+  if (state.status !== 'break' || !state.breakEndTimestamp) {
     return 0;
   }
   return Math.max(0, state.breakEndTimestamp - now);
@@ -84,6 +89,7 @@ export function startFocus(state, now = Date.now()) {
       activeSessionId,
       breakEndTimestamp: null,
       breakDurationMs: 0,
+      breakRemainingMs: 0,
       version: (currentState.version || 0) + 1,
       updatedAt: now
     };
@@ -164,11 +170,178 @@ export function finishFocus(state, now = Date.now()) {
     activeSessionId: null,
     breakEndTimestamp,
     breakDurationMs,
+    breakRemainingMs: 0,
     version: (state.version || 0) + 1,
     updatedAt: now
   };
 
   return { nextState, session };
+}
+
+/**
+ * Pauses a running break countdown, preserving remaining milliseconds.
+ * Returns idle state if the break has already expired.
+ */
+export function pauseBreak(state, now = Date.now()) {
+  if (!state || state.status !== 'break') {
+    return state;
+  }
+
+  const remainingMs = getRemainingBreakMs(state, now);
+  if (remainingMs <= 0) {
+    return endBreak(state, now);
+  }
+
+  return {
+    ...state,
+    status: 'break_paused',
+    breakEndTimestamp: null,
+    breakRemainingMs: remainingMs,
+    version: (state.version || 0) + 1,
+    updatedAt: now
+  };
+}
+
+/**
+ * Resumes a paused break countdown from its preserved remaining time.
+ * Returns idle state if no break time remains.
+ */
+export function resumeBreak(state, now = Date.now()) {
+  if (!state || state.status !== 'break_paused') {
+    return state;
+  }
+
+  const remainingMs = Math.max(0, state.breakRemainingMs || 0);
+  if (remainingMs <= 0) {
+    return endBreak(state, now);
+  }
+
+  return {
+    ...state,
+    status: 'break',
+    breakEndTimestamp: now + remainingMs,
+    breakRemainingMs: 0,
+    version: (state.version || 0) + 1,
+    updatedAt: now
+  };
+}
+
+export const MAX_MANUAL_TIMER_MS = ((99 * 3600) + (59 * 60) + 59) * 1000;
+
+/**
+ * Parses hours, minutes, and seconds fields into milliseconds.
+ * Empty fields count as 0. Returns { ms, error }.
+ */
+export function parseManualTimeInput(hoursRaw = '', minutesRaw = '', secondsRaw = '') {
+  const parseField = (raw, label) => {
+    const trimmed = String(raw ?? '').trim();
+    if (trimmed === '') return { value: 0, error: null };
+    if (!/^\d+$/.test(trimmed)) {
+      return { value: null, error: `Enter a whole number of ${label}.` };
+    }
+    return { value: Number(trimmed), error: null };
+  };
+
+  const hours = parseField(hoursRaw, 'hours');
+  if (hours.error) return { ms: null, error: hours.error };
+
+  const minutes = parseField(minutesRaw, 'minutes');
+  if (minutes.error) return { ms: null, error: minutes.error };
+
+  const seconds = parseField(secondsRaw, 'seconds');
+  if (seconds.error) return { ms: null, error: seconds.error };
+
+  const ms = ((hours.value * 3600) + (minutes.value * 60) + seconds.value) * 1000;
+  if (!Number.isSafeInteger(ms) || ms > MAX_MANUAL_TIMER_MS) {
+    return { ms: null, error: 'Enter a time up to 99:59:59.' };
+  }
+
+  return { ms, error: null };
+}
+
+/**
+ * Manually sets the current focus elapsed time or remaining break time.
+ * Continues from that time if running (or starts from idle when > 0ms),
+ * and preserves paused states. Setting a break to 0ms ends the break.
+ */
+export function setTimerMs(state, targetMs, now = Date.now()) {
+  const currentState = state || createInitialState();
+  if (typeof targetMs !== 'number' || !Number.isFinite(targetMs) || targetMs < 0) {
+    return currentState;
+  }
+
+  const clampedMs = Math.min(Math.floor(targetMs), MAX_MANUAL_TIMER_MS);
+
+  if (currentState.status === 'idle') {
+    if (clampedMs === 0) return currentState;
+    return {
+      ...currentState,
+      status: 'running',
+      accumulatedMs: clampedMs,
+      startTime: now,
+      sessionStartTime: now - clampedMs,
+      activeSessionId: generateSessionId(now),
+      breakEndTimestamp: null,
+      breakDurationMs: 0,
+      breakRemainingMs: 0,
+      version: (currentState.version || 0) + 1,
+      updatedAt: now
+    };
+  }
+
+  if (currentState.status === 'running') {
+    return {
+      ...currentState,
+      accumulatedMs: clampedMs,
+      startTime: now,
+      sessionStartTime: now - clampedMs,
+      activeSessionId: currentState.activeSessionId || generateSessionId(now),
+      version: (currentState.version || 0) + 1,
+      updatedAt: now
+    };
+  }
+
+  if (currentState.status === 'paused') {
+    return {
+      ...currentState,
+      accumulatedMs: clampedMs,
+      startTime: null,
+      sessionStartTime: now - clampedMs,
+      activeSessionId: currentState.activeSessionId || generateSessionId(now),
+      version: (currentState.version || 0) + 1,
+      updatedAt: now
+    };
+  }
+
+  if (currentState.status === 'break') {
+    if (clampedMs === 0) {
+      return endBreak(currentState, now);
+    }
+    return {
+      ...currentState,
+      breakEndTimestamp: now + clampedMs,
+      breakRemainingMs: 0,
+      breakDurationMs: Math.max(currentState.breakDurationMs || 0, clampedMs),
+      version: (currentState.version || 0) + 1,
+      updatedAt: now
+    };
+  }
+
+  if (currentState.status === 'break_paused') {
+    if (clampedMs === 0) {
+      return endBreak(currentState, now);
+    }
+    return {
+      ...currentState,
+      breakEndTimestamp: null,
+      breakRemainingMs: clampedMs,
+      breakDurationMs: Math.max(currentState.breakDurationMs || 0, clampedMs),
+      version: (currentState.version || 0) + 1,
+      updatedAt: now
+    };
+  }
+
+  return currentState;
 }
 
 /**

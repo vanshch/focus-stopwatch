@@ -6,7 +6,10 @@ import {
   startFocus,
   pauseFocus,
   finishFocus,
+  pauseBreak,
+  resumeBreak,
   endBreak,
+  setTimerMs,
   isBreakExpired,
   getElapsedFocusMs,
   getRemainingBreakMs,
@@ -141,4 +144,40 @@ test('Individual session deletion recomputes daily summary correctly', () => {
   const updatedStats = computeDailyStats(updatedSessions, day1);
   assert.equal(updatedStats.todayTotalMs, 70 * 60 * 1000);
   assert.equal(updatedStats.todaySessionCount, 2);
+});
+
+test('Reload simulation and cloud transactions preserve paused breaks and manual time adjustments', () => {
+  const t0 = 1700000000000;
+  const running = startFocus(createInitialState(), t0);
+  const adjusted = applyTimerTransition(
+    { activeTimer: running },
+    running.version,
+    timer => ({ nextState: setTimerMs(timer, 30 * 60 * 1000, t0 + 5000) })
+  );
+  assert.equal(getElapsedFocusMs(adjusted.activeTimer, t0 + 15000), 30 * 60 * 1000 + 10000);
+
+  // Stale manual update is rejected
+  assert.equal(
+    applyTimerTransition(adjusted, running.version, timer => ({ nextState: setTimerMs(timer, 60000, t0 + 20000) })),
+    undefined
+  );
+
+  const resting = finishFocus(adjusted.activeTimer, t0 + 15000).nextState;
+  const pausedCloud = applyTimerTransition(
+    { activeTimer: resting },
+    resting.version,
+    timer => ({ nextState: pauseBreak(timer, t0 + 25000) })
+  );
+  const reloadedPaused = JSON.parse(JSON.stringify(pausedCloud.activeTimer));
+  assert.equal(reloadedPaused.status, 'break_paused');
+  assert.equal(getRemainingBreakMs(reloadedPaused, t0 + 9999999), resting.breakDurationMs - 10000);
+  assert.equal(isBreakExpired(reloadedPaused, t0 + 9999999), false);
+
+  const resumedCloud = applyTimerTransition(
+    { activeTimer: reloadedPaused },
+    reloadedPaused.version,
+    timer => ({ nextState: resumeBreak(timer, t0 + 125000) })
+  );
+  assert.equal(resumedCloud.activeTimer.status, 'break');
+  assert.equal(getRemainingBreakMs(resumedCloud.activeTimer, t0 + 126000), resting.breakDurationMs - 11000);
 });

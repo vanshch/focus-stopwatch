@@ -5,8 +5,12 @@ import {
   startFocus,
   pauseFocus,
   finishFocus,
+  pauseBreak,
+  resumeBreak,
   endBreak,
   discardFocus,
+  setTimerMs,
+  parseManualTimeInput,
   getElapsedFocusMs,
   getRemainingBreakMs,
   calculateBreakDuration,
@@ -163,4 +167,133 @@ test('computeDailyStats aggregates totals and grouped daily metrics', () => {
   assert.equal(stats.dailySummaries.length, 2);
   assert.equal(stats.dailySummaries[0].totalMs, 60 * 60 * 1000);
   assert.equal(stats.dailySummaries[1].totalMs, 50 * 60 * 1000);
+});
+
+test('pauseBreak and resumeBreak freeze remaining time and prevent expiry while paused', () => {
+  const t0 = 1000000;
+  const s1 = startFocus(createInitialState(), t0);
+  const { nextState: breakState } = finishFocus(s1, t0 + 90000); // 30s break
+
+  const tPause = t0 + 100000; // 10s into break -> 20s left
+  const pausedBreak = pauseBreak(breakState, tPause);
+  assert.equal(pausedBreak.status, 'break_paused');
+  assert.equal(pausedBreak.breakEndTimestamp, null);
+  assert.equal(pausedBreak.breakRemainingMs, 20000);
+  assert.equal(getRemainingBreakMs(pausedBreak, tPause + 60000), 20000);
+  assert.equal(isBreakExpired(pausedBreak, tPause + 60000), false);
+
+  // Focus actions are ignored while break is paused
+  assert.equal(startFocus(pausedBreak, tPause + 60000), pausedBreak);
+  assert.equal(finishFocus(pausedBreak, tPause + 60000).session, null);
+
+  // Resume 60s later -> deadline shifts cleanly to preserve 20s remaining
+  const tResume = tPause + 60000;
+  const resumedBreak = resumeBreak(pausedBreak, tResume);
+  assert.equal(resumedBreak.status, 'break');
+  assert.equal(resumedBreak.breakEndTimestamp, tResume + 20000);
+  assert.equal(resumedBreak.breakRemainingMs, 0);
+  assert.equal(getRemainingBreakMs(resumedBreak, tResume + 5000), 15000);
+  assert.equal(isBreakExpired(resumedBreak, tResume + 20000), true);
+});
+
+test('pauseBreak on an already-expired break returns idle', () => {
+  const breakState = {
+    status: 'break',
+    accumulatedMs: 0,
+    startTime: null,
+    breakEndTimestamp: 1030000,
+    breakDurationMs: 30000,
+    breakRemainingMs: 0,
+    version: 2
+  };
+  const next = pauseBreak(breakState, 1035000);
+  assert.equal(next.status, 'idle');
+});
+
+test('endBreak clears a paused break cleanly to idle', () => {
+  const pausedBreak = {
+    status: 'break_paused',
+    accumulatedMs: 0,
+    startTime: null,
+    breakEndTimestamp: null,
+    breakDurationMs: 30000,
+    breakRemainingMs: 12000,
+    version: 4
+  };
+  const next = endBreak(pausedBreak, 1050000);
+  assert.equal(next.status, 'idle');
+  assert.equal(next.breakRemainingMs, 0);
+  assert.equal(next.breakDurationMs, 0);
+});
+
+test('setTimerMs updates focus timer from idle, running, and paused states and continues accurately', () => {
+  const t0 = 5000000;
+
+  // Setting 0 from idle is a no-op
+  const idle = createInitialState();
+  assert.equal(setTimerMs(idle, 0, t0), idle);
+
+  // Setting 25m from idle starts running from 25m
+  const fromIdle = setTimerMs(idle, 25 * 60 * 1000, t0);
+  assert.equal(fromIdle.status, 'running');
+  assert.ok(fromIdle.activeSessionId && fromIdle.activeSessionId.startsWith('sess_'));
+  assert.equal(fromIdle.sessionStartTime, t0 - 25 * 60 * 1000);
+  assert.equal(getElapsedFocusMs(fromIdle, t0 + 10000), 25 * 60 * 1000 + 10000);
+
+  // Setting 10m while running continues counting up from 10m
+  const t1 = t0 + 10000;
+  const adjustedRunning = setTimerMs(fromIdle, 10 * 60 * 1000, t1);
+  assert.equal(adjustedRunning.status, 'running');
+  assert.equal(adjustedRunning.activeSessionId, fromIdle.activeSessionId);
+  assert.equal(getElapsedFocusMs(adjustedRunning, t1 + 5000), 10 * 60 * 1000 + 5000);
+
+  // Setting 45m while paused keeps timer paused at 45m and logs 45m on finish
+  const paused = pauseFocus(adjustedRunning, t1 + 5000);
+  const adjustedPaused = setTimerMs(paused, 45 * 60 * 1000, t1 + 10000);
+  assert.equal(adjustedPaused.status, 'paused');
+  assert.equal(getElapsedFocusMs(adjustedPaused, t1 + 30000), 45 * 60 * 1000);
+
+  const { session, nextState: afterFinish } = finishFocus(adjustedPaused, t1 + 30000);
+  assert.equal(session.durationMs, 45 * 60 * 1000);
+  assert.equal(session.breakDurationMs, 15 * 60 * 1000);
+  assert.equal(afterFinish.status, 'break');
+});
+
+test('setTimerMs updates running and paused breaks and ends break on zero', () => {
+  const t0 = 5000000;
+  const s1 = startFocus(createInitialState(), t0);
+  const { nextState: breakState } = finishFocus(s1, t0 + 90000); // 30s break
+  const t1 = t0 + 95000;
+
+  // Extend active break to 10 minutes
+  const extended = setTimerMs(breakState, 10 * 60 * 1000, t1);
+  assert.equal(extended.status, 'break');
+  assert.equal(extended.breakDurationMs, 10 * 60 * 1000);
+  assert.equal(getRemainingBreakMs(extended, t1 + 2000), 10 * 60 * 1000 - 2000);
+
+  // Shorten paused break to 2 minutes (keeps 10m recorded total)
+  const paused = pauseBreak(extended, t1 + 2000);
+  const shortenedPaused = setTimerMs(paused, 2 * 60 * 1000, t1 + 5000);
+  assert.equal(shortenedPaused.status, 'break_paused');
+  assert.equal(shortenedPaused.breakRemainingMs, 2 * 60 * 1000);
+  assert.equal(shortenedPaused.breakDurationMs, 10 * 60 * 1000);
+
+  // Resuming continues down from 2 minutes
+  const resumed = resumeBreak(shortenedPaused, t1 + 10000);
+  assert.equal(getRemainingBreakMs(resumed, t1 + 15000), 2 * 60 * 1000 - 5000);
+
+  // Setting break to 0 ends break cleanly
+  assert.equal(setTimerMs(shortenedPaused, 0, t1 + 15000).status, 'idle');
+  assert.equal(setTimerMs(resumed, 0, t1 + 15000).status, 'idle');
+});
+
+test('parseManualTimeInput parses valid entries and rejects invalid or oversized input', () => {
+  assert.deepEqual(parseManualTimeInput('', '25', ''), { ms: 25 * 60 * 1000, error: null });
+  assert.deepEqual(parseManualTimeInput('01', '05', '10'), { ms: 3910000, error: null });
+  assert.deepEqual(parseManualTimeInput('0', '90', '0'), { ms: 90 * 60 * 1000, error: null });
+  assert.deepEqual(parseManualTimeInput('0', '0', '0'), { ms: 0, error: null });
+  assert.ok(parseManualTimeInput('', '-1', '').error);
+  assert.ok(parseManualTimeInput('', '1.5', '').error);
+  assert.ok(parseManualTimeInput('abc', '0', '0').error);
+  assert.ok(parseManualTimeInput('100', '0', '0').error);
 });

@@ -10,8 +10,13 @@ import {
   startFocus,
   pauseFocus,
   finishFocus,
+  pauseBreak,
+  resumeBreak,
   endBreak,
   discardFocus,
+  setTimerMs,
+  parseManualTimeInput,
+  splitTime,
   getElapsedFocusMs,
   getRemainingBreakMs,
   isBreakExpired,
@@ -70,7 +75,10 @@ const btnPauseFocus = document.getElementById('btnPauseFocus');
 const btnResumeFocus = document.getElementById('btnResumeFocus');
 const btnFinishFocus = document.getElementById('btnFinishFocus');
 const btnDiscardFocus = document.getElementById('btnDiscardFocus');
+const btnPauseBreak = document.getElementById('btnPauseBreak');
+const btnResumeBreak = document.getElementById('btnResumeBreak');
 const btnEndBreak = document.getElementById('btnEndBreak');
+const btnSetTime = document.getElementById('btnSetTime');
 
 const todayTotalValue = document.getElementById('todayTotalValue');
 const todaySessionsCount = document.getElementById('todaySessionsCount');
@@ -97,6 +105,20 @@ const discardModal = document.getElementById('discardModal');
 const btnCloseDiscardModal = document.getElementById('btnCloseDiscardModal');
 const btnCancelDiscard = document.getElementById('btnCancelDiscard');
 const btnConfirmDiscard = document.getElementById('btnConfirmDiscard');
+
+const setTimeModal = document.getElementById('setTimeModal');
+const setTimeForm = document.getElementById('setTimeForm');
+const setTimeModalTitle = document.getElementById('setTimeModalTitle');
+const setTimeModalHint = document.getElementById('setTimeModalHint');
+const inputHours = document.getElementById('inputHours');
+const inputMinutes = document.getElementById('inputMinutes');
+const inputSeconds = document.getElementById('inputSeconds');
+const setTimeError = document.getElementById('setTimeError');
+const btnCloseSetTimeModal = document.getElementById('btnCloseSetTimeModal');
+const btnCancelSetTime = document.getElementById('btnCancelSetTime');
+const btnApplySetTime = document.getElementById('btnApplySetTime');
+
+let setTimeTargetMode = 'focus';
 
 const offlineSyncBanner = document.getElementById('offlineSyncBanner');
 const offlineSyncBannerText = document.getElementById('offlineSyncBannerText');
@@ -176,7 +198,12 @@ function updateControlsVisibility(status) {
   btnResumeFocus.style.display = status === 'paused' ? 'inline-flex' : 'none';
   btnFinishFocus.style.display = (status === 'running' || status === 'paused') ? 'inline-flex' : 'none';
   btnDiscardFocus.style.display = status === 'paused' ? 'inline-flex' : 'none';
-  btnEndBreak.style.display = status === 'break' ? 'inline-flex' : 'none';
+  btnPauseBreak.style.display = status === 'break' ? 'inline-flex' : 'none';
+  btnResumeBreak.style.display = status === 'break_paused' ? 'inline-flex' : 'none';
+  btnEndBreak.style.display = (status === 'break' || status === 'break_paused') ? 'inline-flex' : 'none';
+  btnEndBreak.classList.toggle('btn-break', status === 'break');
+  btnEndBreak.classList.toggle('btn-secondary', status === 'break_paused');
+  btnSetTime.style.display = 'inline-flex';
 
   timerHero.setAttribute('data-state', status);
 
@@ -198,6 +225,12 @@ function updateControlsVisibility(status) {
     } else {
       clockSubtext.textContent = 'Take a moment to step away and breathe.';
     }
+  } else if (status === 'break_paused') {
+    timerStatusLabel.textContent = 'Break paused';
+    const breakDurStr = timerState.breakDurationMs > 0
+      ? ` (${formatHumanDuration(timerState.breakDurationMs)} total)`
+      : '';
+    clockSubtext.textContent = `Resume when you’re ready${breakDurStr}.`;
   }
 }
 
@@ -205,21 +238,28 @@ function updateControlsVisibility(status) {
 function render() {
   const now = Date.now();
   const breakExpired = isBreakExpired(timerState, now);
-  const status = breakExpired ? 'idle' : timerState.status;
-  if (breakExpired && lastRenderedStatus === 'break') playBreakExpiryChime();
-  if (breakExpired && !currentUser) {
+  const holdExpiredBreak = breakExpired && setTimeModal.open && setTimeTargetMode === 'break';
+  const status = (breakExpired && !holdExpiredBreak) ? 'idle' : timerState.status;
+  if (breakExpired && !holdExpiredBreak && lastRenderedStatus === 'break') playBreakExpiryChime();
+  if (breakExpired && !holdExpiredBreak && !currentUser) {
     timerState = endBreak(timerState, now);
     persistTimerState(timerState);
   }
 
   const remainingMs = getRemainingBreakMs(timerState, now);
-  const displayedMs = status === 'break'
+  const isBreakState = status === 'break' || status === 'break_paused';
+  const displayedMs = isBreakState
     ? Math.ceil(remainingMs / 1000) * 1000
     : getElapsedFocusMs(timerState, now);
   const time = formatTime(displayedMs);
-  const title = status === 'idle'
-    ? 'Cadence • Focus Stopwatch'
-    : `(${status === 'break' ? 'Break ' : ''}${time}) Cadence Focus`;
+  let titleLabel = '';
+  if (status === 'break') titleLabel = `Break ${time}`;
+  else if (status === 'break_paused') titleLabel = `Break Paused ${time}`;
+  else if (status === 'paused') titleLabel = `Paused ${time}`;
+  else if (status === 'running') titleLabel = time;
+  const title = titleLabel
+    ? `(${titleLabel}) Cadence Focus`
+    : 'Cadence • Focus Stopwatch';
   if (clockDisplay.textContent !== time) clockDisplay.textContent = time;
   if (document.title !== title) document.title = title;
   if (status !== lastRenderedStatus) {
@@ -383,6 +423,7 @@ async function changeTimer(transition) {
 
   const { nextState, session } = transition(timerState, now);
   timerState = nextState;
+  lastRenderedStatus = null;
   persistTimerState(timerState);
   if (session) {
     sessions = addSession(session);
@@ -407,10 +448,101 @@ function handleFinishFocus() {
   return changeTimer(finishFocus);
 }
 
+function handlePauseBreak() {
+  return changeTimer((timer, now) => ({
+    nextState: timer.status === 'break' ? pauseBreak(timer, now) : timer
+  }));
+}
+
+function handleResumeBreak() {
+  if (soundEnabled) getAudioContext();
+  return changeTimer((timer, now) => ({
+    nextState: timer.status === 'break_paused' ? resumeBreak(timer, now) : timer
+  }));
+}
+
 function handleEndBreak() {
   return changeTimer((timer, now) => ({
-    nextState: timer.status === 'break' ? endBreak(timer, now) : timer
+    nextState: (timer.status === 'break' || timer.status === 'break_paused') ? endBreak(timer, now) : timer
   }));
+}
+
+function handleOpenSetTimeModal() {
+  const now = Date.now();
+  const expired = isBreakExpired(timerState, now);
+  const effectiveStatus = expired ? 'idle' : timerState.status;
+  const isBreakMode = effectiveStatus === 'break' || effectiveStatus === 'break_paused';
+  setTimeTargetMode = isBreakMode ? 'break' : 'focus';
+
+  const currentMs = isBreakMode
+    ? Math.ceil(getRemainingBreakMs(timerState, now) / 1000) * 1000
+    : getElapsedFocusMs(timerState, now);
+  const { hours, minutes, seconds } = splitTime(currentMs);
+  const pad = n => String(n).padStart(2, '0');
+
+  inputHours.value = pad(hours);
+  inputMinutes.value = pad(minutes);
+  inputSeconds.value = pad(seconds);
+  setTimeError.textContent = '';
+  setTimeError.style.display = 'none';
+
+  if (effectiveStatus === 'break') {
+    setTimeModalTitle.textContent = 'Set break time';
+    setTimeModalHint.textContent = 'Break countdown continues from this time. Set 00:00:00 to end the break.';
+  } else if (effectiveStatus === 'break_paused') {
+    setTimeModalTitle.textContent = 'Set break time';
+    setTimeModalHint.textContent = 'Updates your paused break time. Set 00:00:00 to end the break.';
+  } else if (effectiveStatus === 'paused') {
+    setTimeModalTitle.textContent = 'Set focus time';
+    setTimeModalHint.textContent = 'Updates your paused focus time. Resume when you’re ready.';
+  } else if (effectiveStatus === 'running') {
+    setTimeModalTitle.textContent = 'Set focus time';
+    setTimeModalHint.textContent = 'Focus timer continues counting up from this time.';
+  } else {
+    setTimeModalTitle.textContent = 'Set focus time';
+    setTimeModalHint.textContent = 'Starts counting up from this time.';
+  }
+
+  btnApplySetTime.classList.toggle('btn-break', isBreakMode);
+  btnApplySetTime.classList.toggle('btn-focus', !isBreakMode);
+
+  setTimeModal.showModal();
+  inputMinutes.focus();
+  inputMinutes.select();
+}
+
+function handleCloseSetTimeModal() {
+  setTimeModal.close();
+}
+
+function handleSubmitSetTime(e) {
+  e.preventDefault();
+  const { ms, error } = parseManualTimeInput(inputHours.value, inputMinutes.value, inputSeconds.value);
+  if (error) {
+    setTimeError.textContent = error;
+    setTimeError.style.display = 'block';
+    return;
+  }
+
+  setTimeError.textContent = '';
+  setTimeError.style.display = 'none';
+  if (soundEnabled) getAudioContext();
+
+  const targetMode = setTimeTargetMode;
+  handleCloseSetTimeModal();
+
+  return changeTimer((timer, now) => {
+    const isBreakTimer = timer.status === 'break' || timer.status === 'break_paused';
+    if (targetMode === 'break') {
+      if (!isBreakTimer) return { nextState: timer };
+      return { nextState: setTimerMs(timer, ms, now) };
+    }
+    if (isBreakTimer && !isBreakExpired(timer, now)) {
+      return { nextState: timer };
+    }
+    const baseTimer = isBreakExpired(timer, now) ? endBreak(timer, now) : timer;
+    return { nextState: setTimerMs(baseTimer, ms, now) };
+  });
 }
 
 function handleOpenDiscardModal() {
@@ -449,7 +581,7 @@ function syncStatusPill(status, label) {
 
 function refreshCloudStatus() {
   const controls = [btnStartFocus, btnPauseFocus, btnResumeFocus, btnFinishFocus,
-    btnDiscardFocus, btnEndBreak, btnUploadOfflineSessions];
+    btnDiscardFocus, btnPauseBreak, btnResumeBreak, btnEndBreak, btnSetTime, btnUploadOfflineSessions];
   for (const control of controls) control.disabled = Boolean(currentUser && !canWriteCloud());
   if (!currentUser) return;
   if (cloudProblem) syncStatusPill('offline', cloudProblem);
@@ -547,7 +679,7 @@ async function handleSignOut() {
 
 // Keyboard Accessibility
 function handleKeyDown(e) {
-  if (syncModal.open || discardModal.open || e.repeat ||
+  if (syncModal.open || discardModal.open || setTimeModal.open || e.repeat ||
       e.altKey || e.ctrlKey || e.metaKey ||
       e.target.closest?.('button, input, textarea, select, a, [contenteditable]')) return;
 
@@ -559,6 +691,10 @@ function handleKeyDown(e) {
       handlePauseFocus();
     } else if (timerState.status === 'paused') {
       handleStartFocus();
+    } else if (timerState.status === 'break') {
+      handlePauseBreak();
+    } else if (timerState.status === 'break_paused') {
+      handleResumeBreak();
     }
   } else if (e.key === 'f' || e.key === 'F') {
     if (timerState.status === 'running' || timerState.status === 'paused') {
@@ -566,7 +702,9 @@ function handleKeyDown(e) {
       handleFinishFocus();
     }
   } else if (e.code === 'Escape') {
-    if (timerState.status === 'break' && !isBreakExpired(timerState)) handleEndBreak();
+    if ((timerState.status === 'break' && !isBreakExpired(timerState)) || timerState.status === 'break_paused') {
+      handleEndBreak();
+    }
   }
 }
 
@@ -588,11 +726,18 @@ async function init() {
   btnResumeFocus.addEventListener('click', handleStartFocus);
   btnFinishFocus.addEventListener('click', handleFinishFocus);
   btnDiscardFocus.addEventListener('click', handleOpenDiscardModal);
+  btnPauseBreak.addEventListener('click', handlePauseBreak);
+  btnResumeBreak.addEventListener('click', handleResumeBreak);
   btnEndBreak.addEventListener('click', handleEndBreak);
+  btnSetTime.addEventListener('click', handleOpenSetTimeModal);
 
   btnCloseDiscardModal.addEventListener('click', handleCloseDiscardModal);
   btnCancelDiscard.addEventListener('click', handleCloseDiscardModal);
   btnConfirmDiscard.addEventListener('click', handleConfirmDiscard);
+
+  setTimeForm.addEventListener('submit', handleSubmitSetTime);
+  btnCloseSetTimeModal.addEventListener('click', handleCloseSetTimeModal);
+  btnCancelSetTime.addEventListener('click', handleCloseSetTimeModal);
 
   soundToggleBtn.addEventListener('click', () => {
     soundEnabled = !soundEnabled;
