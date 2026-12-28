@@ -508,12 +508,77 @@ body {
 }
 
 .chart-col {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   height: 100%;
   justify-content: flex-end;
+  border-radius: var(--radius-sm);
+  cursor: default;
+}
+
+.chart-tooltip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translate(-50%, 4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 20;
+  transition: opacity var(--transition-fast), transform var(--transition-fast);
+}
+
+.chart-col:first-child .chart-tooltip {
+  left: 0;
+  transform: translateY(4px);
+  align-items: flex-start;
+}
+
+.chart-col:last-child .chart-tooltip {
+  left: auto;
+  right: 0;
+  transform: translateY(4px);
+  align-items: flex-end;
+}
+
+.chart-tooltip-time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.chart-tooltip-date {
+  font-size: 0.7rem;
+  line-height: 1.2;
+  color: var(--text-secondary);
+}
+
+.chart-col:hover .chart-tooltip,
+.chart-col:focus-visible .chart-tooltip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.chart-col:first-child:hover .chart-tooltip,
+.chart-col:first-child:focus-visible .chart-tooltip,
+.chart-col:last-child:hover .chart-tooltip,
+.chart-col:last-child:focus-visible .chart-tooltip {
+  transform: translateY(0);
 }
 
 .chart-bar {
@@ -527,6 +592,27 @@ body {
 
 .chart-bar.active {
   background-color: var(--focus-accent);
+}
+
+.chart-col:hover .chart-bar,
+.chart-col:focus-visible .chart-bar {
+  background-color: var(--border-strong);
+}
+
+.chart-col:hover .chart-bar.active,
+.chart-col:focus-visible .chart-bar.active {
+  background-color: #4ade80;
+}
+
+.chart-col:hover .chart-label,
+.chart-col:focus-visible .chart-label {
+  color: var(--text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart-tooltip {
+    transition: none;
+  }
 }
 
 .chart-label {

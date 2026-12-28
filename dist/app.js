@@ -303,14 +303,37 @@ function renderDashboard() {
     if (s.totalMs > maxDayMs) maxDayMs = s.totalMs;
   });
 
-  past7Days.forEach(({ dateKey, dayName }) => {
+  past7Days.forEach(({ dateKey, dayName, d }, idx) => {
     const totalMs = dayTotalsMap.get(dateKey) || 0;
     const heightPercent = totalMs > 0 ? Math.max(12, Math.round((totalMs / maxDayMs) * 100)) : 6;
     const formattedDur = totalMs > 0 ? formatHumanDuration(totalMs) : '0m';
+    const daysAgo = past7Days.length - 1 - idx;
+    const shortDate = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    const dateLabel = daysAgo === 0
+      ? `Today, ${shortDate}`
+      : daysAgo === 1
+        ? `Yesterday, ${shortDate}`
+        : d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 
     const col = document.createElement('div');
     col.className = 'chart-col';
-    col.title = `${dateKey}: ${formattedDur}`;
+    col.tabIndex = 0;
+    col.setAttribute('aria-label', `${dateLabel}: ${formattedDur}`);
+
+    const tooltip = document.createElement('div');
+    tooltip.className = 'chart-tooltip';
+    tooltip.setAttribute('aria-hidden', 'true');
+
+    const tooltipTime = document.createElement('span');
+    tooltipTime.className = 'chart-tooltip-time';
+    tooltipTime.textContent = formattedDur;
+
+    const tooltipDate = document.createElement('span');
+    tooltipDate.className = 'chart-tooltip-date';
+    tooltipDate.textContent = dateLabel;
+
+    tooltip.appendChild(tooltipTime);
+    tooltip.appendChild(tooltipDate);
 
     const bar = document.createElement('div');
     bar.className = `chart-bar ${totalMs > 0 ? 'active' : ''}`;
@@ -320,6 +343,7 @@ function renderDashboard() {
     label.className = 'chart-label';
     label.textContent = dayName;
 
+    col.appendChild(tooltip);
     col.appendChild(bar);
     col.appendChild(label);
     weeklyBars.appendChild(col);
